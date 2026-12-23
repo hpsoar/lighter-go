@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"net"
 	"time"
 )
 
@@ -185,6 +186,19 @@ type WSConfig struct {
 	ReadTimeout    time.Duration
 	WriteTimeout   time.Duration
 	MaxReconnects  int
+
+	// NetDialContext optionally replaces the TCP dial function used by
+	// Connect (for example to pin a CloudFront edge IP). Nil keeps the
+	// standard websocket.Dialer behavior.
+	NetDialContext func(ctx context.Context, network, addr string) (net.Conn, error)
+
+	// RequiredPOP optionally requires the CloudFront POP echoed in the
+	// WebSocket handshake response header X-Amz-Cf-Pop to match this pattern
+	// (ODYS-635): a trailing '*' is a prefix match ("NRT*" accepts
+	// "NRT12-P8"), anything else is an exact match. When non-empty, a missing
+	// header or non-matching POP fails the handshake and closes the
+	// connection. Empty disables the check (zero value / upstream behavior).
+	RequiredPOP string
 }
 
 func DefaultWSConfig() *WSConfig {

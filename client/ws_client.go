@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -98,19 +99,34 @@ func (ws *WSClient) Connect(ctx context.Context) error {
 	dialer := websocket.Dialer{
 		HandshakeTimeout: 45 * time.Second,
 	}
+	if ws.config.NetDialContext != nil {
+		dialer.NetDialContext = ws.config.NetDialContext
+	}
 
 	headers := http.Header{}
 	if ws.authToken != "" {
 		headers.Set("Authorization", "Bearer "+ws.authToken)
 	}
 
-	conn, resp, err := dialer.Dial(u.String(), headers)
+	var conn *websocket.Conn
+	var resp *http.Response
+	if ws.config.NetDialContext != nil {
+		// Use the caller's context when a custom dialer is configured so
+		// shutdown/cancellation interrupts dialing and POP selection.
+		conn, resp, err = dialer.DialContext(ctx, u.String(), headers)
+	} else {
+		conn, resp, err = dialer.Dial(u.String(), headers)
+	}
 	if err != nil {
 		if resp != nil {
 			body, _ := io.ReadAll(resp.Body)
 			log.Printf("WS handshake failed, status=%d, body=%s", resp.StatusCode, string(body))
 		}
 		return fmt.Errorf("failed to connect to WebSocket: %v", err)
+	}
+	if err := verifyWSHandshakePOP(resp, ws.config.RequiredPOP, u.String()); err != nil {
+		_ = conn.Close()
+		return err
 	}
 
 	ws.conn = conn
@@ -122,6 +138,45 @@ func (ws *WSClient) Connect(ctx context.Context) error {
 
 	log.Println("[WSClient] Connected to Lighter WebSocket")
 	return nil
+}
+
+// verifyWSHandshakePOP enforces the optional RequiredPOP requirement on the
+// WebSocket upgrade response. An empty requirement disables the check; a
+// missing X-Amz-Cf-Pop header or a non-matching POP fails closed.
+func verifyWSHandshakePOP(resp *http.Response, required, rawURL string) error {
+	required = strings.TrimSpace(required)
+	if required == "" {
+		return nil
+	}
+	pop := ""
+	if resp != nil {
+		pop = strings.TrimSpace(resp.Header.Get("X-Amz-Cf-Pop"))
+	}
+	if !wsPOPMatches(required, pop) {
+		return fmt.Errorf("websocket handshake via non-%s POP: cf_pop=%q url=%s", required, pop, rawURL)
+	}
+	log.Printf("[WSClient] POP verified cf_pop=%s required_pop=%s url=%s", pop, required, rawURL)
+	return nil
+}
+
+// wsPOPMatches reports whether an observed X-Amz-Cf-Pop satisfies required.
+// An empty requirement matches anything; a trailing '*' is a prefix match
+// (at least one suffix character required); otherwise the POP must match
+// exactly (same semantics as brick's lighterPOPMatches).
+func wsPOPMatches(required, pop string) bool {
+	required = strings.TrimSpace(required)
+	if required == "" {
+		return true
+	}
+	pop = strings.TrimSpace(pop)
+	if pop == "" {
+		return false
+	}
+	if strings.HasSuffix(required, "*") {
+		prefix := strings.TrimSuffix(required, "*")
+		return len(pop) > len(prefix) && strings.HasPrefix(pop, prefix)
+	}
+	return pop == required
 }
 
 // Disconnect closes the WebSocket connection
