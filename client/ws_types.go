@@ -55,6 +55,10 @@ type WSAccountUpdate struct {
 	Shares             []WSShare              `json:"shares"`
 	Trades             map[string][]WSTrade   `json:"trades"`
 	FundingHistories   map[string]interface{} `json:"funding_histories"`
+	// TransactionTime is Lighter's exchange-side timestamp in microseconds.
+	// Observation-only: used to align fills and reports with the exchange
+	// clock (ODYS-642). Zero when the frame does not carry it.
+	TransactionTime int64 `json:"transaction_time"`
 }
 
 type WSAsset struct {
@@ -113,6 +117,9 @@ type WSTrade struct {
 	MakerPositionSizeBefore          string `json:"maker_position_size_before"`
 	MakerEntryQuoteBefore            string `json:"maker_entry_quote_before"`
 	MakerInitialMarginFractionBefore int    `json:"maker_initial_margin_fraction_before"`
+	// TransactionTime is the exchange execution timestamp in microseconds
+	// (not the millisecond `timestamp` field). Observation-only (ODYS-642).
+	TransactionTime int64 `json:"transaction_time"`
 }
 
 type WSOrderUpdate struct {
